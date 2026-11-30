@@ -11,21 +11,25 @@
 import Foundation
 
 /// What app-links.json holds: the custom rules, the list of rules in use in
-/// match order, and which of them are on. Built-in rules stay in code
-/// (`AppLinkCatalog`); the file names them only in `order` and `enabled`.
-/// A built-in rule that `order` leaves out is not in use. It waits in the
-/// gallery.
+/// match order, which of them are on, and the built-in rules whose window
+/// check was changed. Built-in rules stay in code (`AppLinkCatalog`); the
+/// file names them only in `order`, `enabled`, and
+/// `requiresWindowOnCurrentSpace`. A built-in rule that `order` leaves out
+/// is not in use. It waits in the gallery.
 struct AppLinkConfig: Equatable {
 
     /// Version 1 put every built-in rule in use whether `order` named it
     /// or not. Version 2 added the gallery: only the rules in `order` are
     /// in use. Version 3 added a rule's optional
-    /// `requiresWindowOnCurrentSpace`. The parser reads all three and the
-    /// app writes 3.
-    static let currentVersion = 3
-    static let readableVersions = [1, 2, 3]
+    /// `requiresWindowOnCurrentSpace`. Version 4 added the top-level
+    /// `requiresWindowOnCurrentSpace`, which changes it for built-in rules.
+    /// The parser reads all four and the app writes 4.
+    static let currentVersion = 4
+    static let readableVersions = [1, 2, 3, 4]
     /// The first version whose rules may set `requiresWindowOnCurrentSpace`.
     static let requiresWindowOnCurrentSpaceVersion = 3
+    /// The first version with the top-level `requiresWindowOnCurrentSpace`.
+    static let builtInWindowCheckVersion = 4
 
     /// Rule ids in match order. May name ids that no longer exist.
     var order: [String]
@@ -34,6 +38,11 @@ struct AppLinkConfig: Equatable {
     /// Custom rules, in file order. Their `isEnabled` is not used; `enabled`
     /// is the only record of which rules are on.
     var customRules: [AppLinkRule]
+    /// Built-in rule ids whose `requiresWindowOnCurrentSpace` differs from
+    /// the app's default, with the value set. A built-in rule not named
+    /// here keeps the default in code, so a release can change it. Ignored
+    /// for an id a custom rule takes, and for rules not in use.
+    var builtInWindowChecks: [String: Bool]
 
     /// The config used before app-links.json exists: the seeded rules, with
     /// the enabled set kept in UserDefaults by earlier versions.
@@ -52,12 +61,21 @@ struct AppLinkConfig: Equatable {
             rule.isEnabled = false
             return rule
         }
+        var checks: [String: Bool] = [:]
+        for rule in rules where AppLinkCatalog.isBuiltIn(rule) {
+            if let builtIn = AppLinkCatalog.rule(identifier: rule.id),
+               builtIn.requiresWindowOnCurrentSpace != rule.requiresWindowOnCurrentSpace {
+                checks[rule.id] = rule.requiresWindowOnCurrentSpace
+            }
+        }
+        builtInWindowChecks = checks
     }
 
-    init(order: [String], enabled: [String], customRules: [AppLinkRule]) {
+    init(order: [String], enabled: [String], customRules: [AppLinkRule], builtInWindowChecks: [String: Bool] = [:]) {
         self.order = order
         self.enabled = enabled
         self.customRules = customRules
+        self.builtInWindowChecks = builtInWindowChecks
     }
 
     /// The rules in use, built-in and custom, in match order with
@@ -66,10 +84,14 @@ struct AppLinkConfig: Equatable {
     /// Ids in `order` come first. Unknown ids are skipped, and a repeated id
     /// counts only at its first place. Custom rules missing from `order`
     /// follow in file order. Built-in rules missing from it are left out.
-    /// A custom rule with a built-in rule's id takes its place.
+    /// A custom rule with a built-in rule's id takes its place. A built-in
+    /// rule named in `builtInWindowChecks` takes the window check set there.
     func resolvedRules(builtIns: [AppLinkRule] = AppLinkCatalog.rules) -> [AppLinkRule] {
         var byIdentifier: [String: AppLinkRule] = [:]
-        for rule in builtIns {
+        for var rule in builtIns {
+            if let check = builtInWindowChecks[rule.id] {
+                rule.requiresWindowOnCurrentSpace = check
+            }
             byIdentifier[rule.id] = rule
         }
         for rule in customRules.reversed() {
@@ -185,7 +207,7 @@ struct AppLinkConfigError: Error, Equatable, CustomStringConvertible {
 
 enum AppLinkConfigParser {
 
-    static let topLevelKeys: Set<String> = ["version", "order", "enabled", "rules"]
+    static let topLevelKeys: Set<String> = ["version", "order", "enabled", "requiresWindowOnCurrentSpace", "rules"]
     static let ruleKeys: Set<String> = ["id", "name", "bundleIdentifier", "pattern", "rewrite", "requiresWindowOnCurrentSpace"]
 
     /// Parses and validates app-links.json. Throws `AppLinkConfigError` with
@@ -206,7 +228,7 @@ enum AppLinkConfigParser {
         var issues: [AppLinkConfigIssue] = []
 
         for key in root.keys.sorted() where !topLevelKeys.contains(key) {
-            issues.append(AppLinkConfigIssue(field: key, "unknown key; expected version, order, enabled, and rules"))
+            issues.append(AppLinkConfigIssue(field: key, "unknown key; expected version, order, enabled, requiresWindowOnCurrentSpace, and rules"))
         }
 
         var version = AppLinkConfig.currentVersion
@@ -225,6 +247,24 @@ enum AppLinkConfigParser {
 
         var order = stringArray(root["order"], field: "order", issues: &issues)
         let enabled = stringArray(root["enabled"], field: "enabled", issues: &issues)
+
+        var builtInWindowChecks: [String: Bool] = [:]
+        switch root["requiresWindowOnCurrentSpace"] {
+        case nil, is NSNull:
+            break
+        case _ where version < AppLinkConfig.builtInWindowCheckVersion:
+            issues.append(AppLinkConfigIssue(field: "requiresWindowOnCurrentSpace", "needs version \(AppLinkConfig.builtInWindowCheckVersion) or later; set version to \(AppLinkConfig.currentVersion)"))
+        case let dictionary as [String: Any]:
+            for key in dictionary.keys.sorted() {
+                if let number = dictionary[key] as? NSNumber, isBoolean(number) {
+                    builtInWindowChecks[key] = number.boolValue
+                } else {
+                    issues.append(AppLinkConfigIssue(field: "requiresWindowOnCurrentSpace.\(key)", "must be true or false"))
+                }
+            }
+        default:
+            issues.append(AppLinkConfigIssue(field: "requiresWindowOnCurrentSpace", "must be an object of built-in rule ids to true or false"))
+        }
 
         var customRules: [AppLinkRule] = []
         switch root["rules"] {
@@ -256,7 +296,7 @@ enum AppLinkConfigParser {
             let seeded = AppLinkCatalog.seededIdentifiers.filter { !order.contains($0) }
             order += custom + seeded
         }
-        return AppLinkConfig(order: order, enabled: enabled, customRules: customRules)
+        return AppLinkConfig(order: order, enabled: enabled, customRules: customRules, builtInWindowChecks: builtInWindowChecks)
     }
 
     private static func parseRule(_ dictionary: [String: Any], index: Int, version: Int, seen: inout Set<String>, issues: inout [AppLinkConfigIssue]) -> AppLinkRule? {
@@ -440,15 +480,23 @@ enum AppLinkRuleValidator {
 enum AppLinkConfigSerializer {
 
     /// Pretty-printed JSON with a fixed key order (version, order, enabled,
-    /// rules; and id, name, bundleIdentifier, pattern, rewrite,
-    /// requiresWindowOnCurrentSpace in each rule), so diffs of the file stay
-    /// small. A rule with no rewrite leaves the key out, and so does one
+    /// requiresWindowOnCurrentSpace, rules; and id, name, bundleIdentifier,
+    /// pattern, rewrite, requiresWindowOnCurrentSpace in each rule), so
+    /// diffs of the file stay small. The top-level
+    /// requiresWindowOnCurrentSpace is left out when empty, and its ids are
+    /// sorted. A rule with no rewrite leaves the key out, and so does one
     /// that doesn't require a window. Ends with a newline.
     static func data(for config: AppLinkConfig) -> Data {
         var lines: [String] = ["{"]
         lines.append("  \"version\": \(AppLinkConfig.currentVersion),")
         lines.append("  \"order\": \(inlineArray(config.order)),")
         lines.append("  \"enabled\": \(inlineArray(config.enabled)),")
+        if !config.builtInWindowChecks.isEmpty {
+            let entries = config.builtInWindowChecks.keys.sorted().map { key in
+                "\(quoted(key)): \(config.builtInWindowChecks[key]! ? "true" : "false")"
+            }
+            lines.append("  \"requiresWindowOnCurrentSpace\": {" + entries.joined(separator: ", ") + "},")
+        }
         if config.customRules.isEmpty {
             lines.append("  \"rules\": []")
         } else {

@@ -53,6 +53,16 @@ extension SettingsModel {
         }
     }
 
+    /// Sets whether a rule, built-in or custom, opens links in its app only
+    /// when the app has a window on the current Space.
+    func setAppLinkRule(identifier: String, requiresWindowOnCurrentSpace: Bool) {
+        updateAppLinkRules { rules in
+            if let index = rules.firstIndex(where: { $0.id == identifier }) {
+                rules[index].requiresWindowOnCurrentSpace = requiresWindowOnCurrentSpace
+            }
+        }
+    }
+
     func moveAppLinkRules(fromOffsets source: IndexSet, toOffset destination: Int) {
         updateAppLinkRules { $0.move(fromOffsets: source, toOffset: destination) }
     }
@@ -207,7 +217,8 @@ struct AppLinksSettingsView: View {
             ForEach(model.appLinkRules) { description in
                 AppLinkRuleRow(description: description,
                                isEditable: model.appLinksAreEditable,
-                               isOn: ruleBinding(description.rule.id))
+                               isOn: ruleBinding(description.rule.id),
+                               requiresWindow: windowCheckBinding(description.rule.id))
                     .tag(description.id)
                     .contextMenu { contextMenu(for: description) }
             }
@@ -246,6 +257,12 @@ struct AppLinksSettingsView: View {
         Binding(
             get: { model.appLinkRules.first { $0.id == identifier }?.rule.isEnabled ?? false },
             set: { model.setAppLinkRule(identifier: identifier, enabled: $0) })
+    }
+
+    private func windowCheckBinding(_ identifier: String) -> Binding<Bool> {
+        Binding(
+            get: { model.appLinkRules.first { $0.id == identifier }?.rule.requiresWindowOnCurrentSpace ?? false },
+            set: { model.setAppLinkRule(identifier: identifier, requiresWindowOnCurrentSpace: $0) })
     }
 
     // MARK: Buttons
@@ -357,12 +374,14 @@ struct AppLinksSettingsView: View {
 
 // MARK: - Pieces
 
-/// One rule in the list: drag handle, icon, name, description, toggle.
+/// One rule in the list: drag handle, icon, name, description, the window
+/// check, toggle.
 struct AppLinkRuleRow: View {
 
     let description: AppLinkRuleDescription
     let isEditable: Bool
     @Binding var isOn: Bool
+    @Binding var requiresWindow: Bool
 
     var body: some View {
         HStack(spacing: 10) {
@@ -392,6 +411,13 @@ struct AppLinkRuleRow: View {
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
                     .truncationMode(.tail)
+                Toggle("Only when \(description.rule.name) has a window on the current Space", isOn: $requiresWindow)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.small)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .disabled(!description.isInstalled || !isEditable)
+                    .help("When \(description.rule.name) has no window on the current Space, the link opens in the browser here instead of switching to another Space")
             }
             Spacer(minLength: 8)
             Toggle(description.rule.name, isOn: $isOn)
@@ -497,8 +523,8 @@ struct AppLinkRuleDraft: Identifiable {
     var name = ""
     var pattern = ""
     var rewrite = ""
-    /// Not shown in the sheet. Kept so that editing a rule doesn't drop a
-    /// setting made in the config file.
+    /// Not shown in the sheet; the rule's row in the list sets it. Kept so
+    /// that editing a rule doesn't drop it.
     var requiresWindowOnCurrentSpace = false
 
     init() {}
