@@ -110,7 +110,8 @@ extension SettingsModel {
                                                                taken: Set(rules.map(\.id)).union(AppLinkCatalog.identifiers))
             let copy = AppLinkRule(id: newIdentifier, name: "\(original.name) copy",
                                    bundleIdentifier: original.bundleIdentifier, pattern: original.pattern,
-                                   rewriteTemplate: original.rewriteTemplate, isEnabled: false)
+                                   rewriteTemplate: original.rewriteTemplate, isEnabled: false,
+                                   requiresWindowOnCurrentSpace: original.requiresWindowOnCurrentSpace)
             rules.insert(copy, at: index + 1)
             copyIdentifier = newIdentifier
         }
@@ -339,6 +340,10 @@ struct AppLinksSettingsView: View {
         }
         switch model.testAppLink(link) {
         case let .app(rule, url):
+            if rule.requiresWindowOnCurrentSpace {
+                return .match(text: "\(rule.name) catches this when it has a window on the current Space, and otherwise the browser does. \(rule.name) receives",
+                              url: url.absoluteString)
+            }
             return .match(text: "\(rule.name) catches this. It receives", url: url.absoluteString)
         case .browser(unavailable: let rule?):
             let reason = rule.isEnabled ? "its app isn't installed" : "it's off"
@@ -492,6 +497,9 @@ struct AppLinkRuleDraft: Identifiable {
     var name = ""
     var pattern = ""
     var rewrite = ""
+    /// Not shown in the sheet. Kept so that editing a rule doesn't drop a
+    /// setting made in the config file.
+    var requiresWindowOnCurrentSpace = false
 
     init() {}
 
@@ -501,6 +509,7 @@ struct AppLinkRuleDraft: Identifiable {
         name = rule.name
         pattern = rule.pattern
         rewrite = rule.rewriteTemplate ?? ""
+        requiresWindowOnCurrentSpace = rule.requiresWindowOnCurrentSpace
     }
 
     func rule(identifier: String, isEnabled: Bool) -> AppLinkRule {
@@ -510,7 +519,8 @@ struct AppLinkRuleDraft: Identifiable {
             bundleIdentifier: bundleIdentifier.trimmingCharacters(in: .whitespacesAndNewlines),
             pattern: pattern,
             rewriteTemplate: AppLinkConfigParser.normalizedRewrite(rewrite),
-            isEnabled: isEnabled)
+            isEnabled: isEnabled,
+            requiresWindowOnCurrentSpace: requiresWindowOnCurrentSpace)
     }
 }
 

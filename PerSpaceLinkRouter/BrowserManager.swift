@@ -134,9 +134,7 @@ class BrowserManager {
         // Windows on an active Space, narrowed to the cursor's display. The
         // browser matches these frames against its own window list, which is
         // ordered front to back, so the frontmost one on that display wins.
-        let windowBounds = AXUIElementCreateApplication(pid).visibleStandardWindows
-            .compactMap { $0.frame }
-            .filter { layout.display(holdingMostOf: $0) == display }
+        let windowBounds = layout.visibleWindowFrames(of: AXUIElementCreateApplication(pid), on: display)
             .map { NSValue(rect: $0) }
 
         let activate = shouldActivate
