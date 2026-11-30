@@ -127,6 +127,9 @@ enum AppLinksCommand {
         switch AppLinkMatcher.match(urlString, rules: rules, isInstalled: AppLinkRouter.isInstalled, reportUnavailable: true) {
         case let .app(rule, url):
             print("\(rule.id) → \(url.absoluteString)")
+            if rule.requiresWindowOnCurrentSpace {
+                print("note: only when \(rule.name) has a window on the current Space; otherwise browser")
+            }
         case .browser(unavailable: let rule?):
             print("browser")
             let reason = rule.isEnabled ? "its app is not installed" : "it is off"

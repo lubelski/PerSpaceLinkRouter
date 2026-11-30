@@ -87,7 +87,8 @@ browser. The `App Links` page of `Settings…` lists your rules in match order;
 the first enabled rule that matches a link wins. The list starts with five
 rules, all off:
 
-* Figma: design, FigJam board, slides, prototype, and Make links
+* Figma: design, FigJam board, slides, prototype, and Make links, opened in
+  Figma only when it has a window on the current Space (see below)
 * Zoom: meeting links (`zoom.us/j/…`, including company subdomains)
 * Slack: channel and DM links from the web client (`app.slack.com/client/…`)
 * Discord: channel and DM links (`discord.com/channels/…`)
@@ -124,16 +125,35 @@ On the page you can:
 * `Edit…` a custom rule. Ready-made rules can't be edited; `Duplicate` makes
   an editable custom copy of any rule.
 * `Test a link`: paste a link to see which rule catches it and the URL the
-  app would receive, or that it goes to the browser. Nothing is opened.
+  app would receive, or that it goes to the browser. Nothing is opened. It
+  doesn't look at the app's windows; for a rule like Figma's it says the
+  link goes to the app only when the app has a window on the current Space.
 * `Open Config File` opens the rules as a JSON file (see below).
 
 Hold Option (⌥) while opening a link to send it to the browser anyway. A link
 that an app hands back to the browser itself, such as Figma's `Open in
 Browser`, also goes to the browser instead of looping back into the app.
 
-Known limitation: the per-Space routing only applies to browsers. An app link
-opens wherever the app puts it, which may be a window in another Space. macOS
-has no public API for moving another app's windows between Spaces.
+Some apps, Figma among them, open a link in a window they already have, and
+macOS then switches to the Space that window is on. A rule can wait for a
+window instead: it opens the link in the app only when the app has a
+standard, unminimized window on the current Space of the display under the
+mouse cursor. When the app has no such window, or isn't running, the rule is
+passed over and the link opens in a browser window in the current Space, the
+same as the browser path for any other link. The Figma rule works this way.
+Custom rules can too, through `requiresWindowOnCurrentSpace` in the config
+file; the Settings window has no switch for it yet. Like the browser path,
+the window check needs Accessibility access, and without it such a rule
+always sends the link to the browser.
+
+Known limitation: every other rule opens the link wherever the app puts it,
+which may be a window in another Space. Apps like Zoom that open a new
+window for a link are not affected, but an app that reuses an existing
+window can pull you to its Space. Give such an app's rule
+`requiresWindowOnCurrentSpace`. macOS has no public API for moving another
+app's windows between Spaces. When the app has windows on more than one
+Space, including the current one, which window gets the link is up to the
+app.
 
 ### The config file
 
@@ -166,7 +186,7 @@ The schema:
 
 ```json
 {
-  "version": 2,
+  "version": 3,
   "order": ["my-rule", "slack", "figma", "linear"],
   "enabled": ["my-rule", "slack", "linear"],
   "rules": [
@@ -181,9 +201,10 @@ The schema:
 }
 ```
 
-* `version`: write `2`. The app still reads version `1` files, in which the
+* `version`: write `3`. The app still reads version `1` files, in which the
   five starting rules (`figma`, `zoom`, `slack`, `discord`, `spotify`) were
-  in use whether or not `order` named them, and saves them as version `2`.
+  in use whether or not `order` named them, and version `2` files, which
+  can't use `requiresWindowOnCurrentSpace`. It saves both as version `3`.
 * `rules`: custom rules only. The built-in rules live in the app and can't
   be changed here; copy one under a new id instead. `app-links gallery`
   prints the built-in rules that are not in use.
@@ -201,6 +222,12 @@ The schema:
     groups, and `$0` the whole match. A `[...]` part is dropped when a group
     it uses is empty. `\` escapes `$`, `[`, `]`, and `\`. Leave the key out,
     or set it to `null` or `""`, to pass the link through unchanged.
+  * `requiresWindowOnCurrentSpace`: optional, `false` when left out. `true`
+    opens the link in the app only when the app has a standard, unminimized
+    window on the current Space of the display under the cursor; otherwise
+    the rule is passed over and, unless a later rule catches the link, it
+    goes to the browser. Use it for apps that open links in a window they
+    already have. The built-in Figma rule has it on.
 * `order`: the rules in use, as ids in match order, built-in and custom. The
   first enabled rule that matches wins. A built-in rule left out is not in
   use: to add one, put its id here and in `enabled`; to remove one, take it
@@ -232,8 +259,9 @@ PerSpaceLinkRouter app-links path
   whether the app is installed.
 * `test <url>`: the id of the rule that catches the link and the URL the app
   would receive (`my-rule → example://some/link`), or `browser`. When a rule
-  matches but is off or its app is missing, a `note:` line says so. Exits 0
-  either way. It opens nothing.
+  matches but is off or its app is missing, a `note:` line says so, and
+  another `note:` line marks a rule that waits for a window on the current
+  Space. It doesn't look at windows. Exits 0 either way. It opens nothing.
 * `check`: exits 0 with a one-line summary when the file is valid or absent,
   and 1 with the errors when it isn't.
 * `path`: prints the config file's path.

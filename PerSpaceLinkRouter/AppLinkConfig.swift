@@ -19,9 +19,13 @@ struct AppLinkConfig: Equatable {
 
     /// Version 1 put every built-in rule in use whether `order` named it
     /// or not. Version 2 added the gallery: only the rules in `order` are
-    /// in use. The parser reads both and the app writes 2.
-    static let currentVersion = 2
-    static let readableVersions = [1, 2]
+    /// in use. Version 3 added a rule's optional
+    /// `requiresWindowOnCurrentSpace`. The parser reads all three and the
+    /// app writes 3.
+    static let currentVersion = 3
+    static let readableVersions = [1, 2, 3]
+    /// The first version whose rules may set `requiresWindowOnCurrentSpace`.
+    static let requiresWindowOnCurrentSpaceVersion = 3
 
     /// Rule ids in match order. May name ids that no longer exist.
     var order: [String]
@@ -182,7 +186,7 @@ struct AppLinkConfigError: Error, Equatable, CustomStringConvertible {
 enum AppLinkConfigParser {
 
     static let topLevelKeys: Set<String> = ["version", "order", "enabled", "rules"]
-    static let ruleKeys: Set<String> = ["id", "name", "bundleIdentifier", "pattern", "rewrite"]
+    static let ruleKeys: Set<String> = ["id", "name", "bundleIdentifier", "pattern", "rewrite", "requiresWindowOnCurrentSpace"]
 
     /// Parses and validates app-links.json. Throws `AppLinkConfigError` with
     /// every issue found, not just the first.
@@ -233,7 +237,7 @@ enum AppLinkConfigParser {
                     issues.append(AppLinkConfigIssue(ruleIndex: index, "must be an object"))
                     continue
                 }
-                if let rule = parseRule(dictionary, index: index, seen: &seen, issues: &issues) {
+                if let rule = parseRule(dictionary, index: index, version: version, seen: &seen, issues: &issues) {
                     customRules.append(rule)
                 }
             }
@@ -255,7 +259,7 @@ enum AppLinkConfigParser {
         return AppLinkConfig(order: order, enabled: enabled, customRules: customRules)
     }
 
-    private static func parseRule(_ dictionary: [String: Any], index: Int, seen: inout Set<String>, issues: inout [AppLinkConfigIssue]) -> AppLinkRule? {
+    private static func parseRule(_ dictionary: [String: Any], index: Int, version: Int, seen: inout Set<String>, issues: inout [AppLinkConfigIssue]) -> AppLinkRule? {
         let readableIdentifier = dictionary["id"] as? String
         let issueCount = issues.count
         func issue(_ field: String?, _ message: String) {
@@ -263,7 +267,7 @@ enum AppLinkConfigParser {
         }
 
         for key in dictionary.keys.sorted() where !ruleKeys.contains(key) {
-            issue(key, "unknown key; a rule has id, name, bundleIdentifier, pattern, and rewrite")
+            issue(key, "unknown key; a rule has id, name, bundleIdentifier, pattern, rewrite, and requiresWindowOnCurrentSpace")
         }
 
         func requiredString(_ key: String) -> String? {
@@ -292,6 +296,17 @@ enum AppLinkConfigParser {
         default:
             issue("rewrite", "must be a string, null, or left out")
         }
+        var requiresWindowOnCurrentSpace = false
+        switch dictionary["requiresWindowOnCurrentSpace"] {
+        case nil, is NSNull:
+            break
+        case _ where version < AppLinkConfig.requiresWindowOnCurrentSpaceVersion:
+            issue("requiresWindowOnCurrentSpace", "needs version \(AppLinkConfig.requiresWindowOnCurrentSpaceVersion) or later; set version to \(AppLinkConfig.currentVersion)")
+        case let number as NSNumber where isBoolean(number):
+            requiresWindowOnCurrentSpace = number.boolValue
+        default:
+            issue("requiresWindowOnCurrentSpace", "must be true, false, or left out")
+        }
 
         if let identifier = identifier {
             for message in identifierProblems(identifier, taken: seen) {
@@ -302,7 +317,8 @@ enum AppLinkConfigParser {
 
         if let name = name, let bundleIdentifier = bundleIdentifier, let pattern = pattern {
             let rule = AppLinkRule(id: identifier ?? "", name: name, bundleIdentifier: bundleIdentifier,
-                                   pattern: pattern, rewriteTemplate: normalizedRewrite(rewrite), isEnabled: false)
+                                   pattern: pattern, rewriteTemplate: normalizedRewrite(rewrite), isEnabled: false,
+                                   requiresWindowOnCurrentSpace: requiresWindowOnCurrentSpace)
             for problem in AppLinkRuleValidator.issues(for: rule) {
                 issue(problem.field, problem.message)
             }
@@ -424,9 +440,10 @@ enum AppLinkRuleValidator {
 enum AppLinkConfigSerializer {
 
     /// Pretty-printed JSON with a fixed key order (version, order, enabled,
-    /// rules; and id, name, bundleIdentifier, pattern, rewrite in each rule),
-    /// so diffs of the file stay small. A rule with no rewrite leaves the key
-    /// out. Ends with a newline.
+    /// rules; and id, name, bundleIdentifier, pattern, rewrite,
+    /// requiresWindowOnCurrentSpace in each rule), so diffs of the file stay
+    /// small. A rule with no rewrite leaves the key out, and so does one
+    /// that doesn't require a window. Ends with a newline.
     static func data(for config: AppLinkConfig) -> Data {
         var lines: [String] = ["{"]
         lines.append("  \"version\": \(AppLinkConfig.currentVersion),")
@@ -438,18 +455,21 @@ enum AppLinkConfigSerializer {
             lines.append("  \"rules\": [")
             for (index, rule) in config.customRules.enumerated() {
                 var fields = [
-                    ("id", rule.id),
-                    ("name", rule.name),
-                    ("bundleIdentifier", rule.bundleIdentifier),
-                    ("pattern", rule.pattern),
+                    ("id", quoted(rule.id)),
+                    ("name", quoted(rule.name)),
+                    ("bundleIdentifier", quoted(rule.bundleIdentifier)),
+                    ("pattern", quoted(rule.pattern)),
                 ]
                 if let rewrite = rule.rewriteTemplate {
-                    fields.append(("rewrite", rewrite))
+                    fields.append(("rewrite", quoted(rewrite)))
+                }
+                if rule.requiresWindowOnCurrentSpace {
+                    fields.append(("requiresWindowOnCurrentSpace", "true"))
                 }
                 lines.append("    {")
                 for (fieldIndex, field) in fields.enumerated() {
                     let comma = fieldIndex == fields.count - 1 ? "" : ","
-                    lines.append("      \(quoted(field.0)): \(quoted(field.1))\(comma)")
+                    lines.append("      \(quoted(field.0)): \(field.1)\(comma)")
                 }
                 lines.append("    }" + (index == config.customRules.count - 1 ? "" : ","))
             }
@@ -489,7 +509,8 @@ enum AppLinkConfigSerializer {
 /// Where a link goes.
 enum AppLinkMatch: Equatable {
     /// The first enabled, installed rule that matches, and the URL the app
-    /// receives.
+    /// receives. A rule that requires a window on the current Space counts
+    /// only when the app has one.
     case app(AppLinkRule, URL)
     /// No enabled, installed rule matches. `unavailable` is the first rule
     /// that would match but is off or whose app is not installed, when
@@ -507,10 +528,17 @@ enum AppLinkMatcher {
     ///   - rules: every rule in match order, with `isEnabled` set.
     ///   - isInstalled: whether a rule's app is on this Mac.
     ///   - skippingBundleIdentifiers: rules for these apps are passed over.
+    ///   - hasWindowOnCurrentSpace: whether a rule's app has a window on the
+    ///     current Space. Asked only for a matching, installed rule that sets
+    ///     `requiresWindowOnCurrentSpace`; when it says no, the rule is passed
+    ///     over like one whose app is not installed. "Test a link" leaves it
+    ///     out, so it reports the rule as if the window were there.
     ///   - reportUnavailable: also find the first matching rule that is off
     ///     or not installed, for explaining why a link goes to the browser.
     static func match(_ urlString: String, rules: [AppLinkRule], isInstalled: (AppLinkRule) -> Bool,
-                      skippingBundleIdentifiers: Set<String> = [], reportUnavailable: Bool = false) -> AppLinkMatch {
+                      skippingBundleIdentifiers: Set<String> = [],
+                      hasWindowOnCurrentSpace: (AppLinkRule) -> Bool = { _ in true },
+                      reportUnavailable: Bool = false) -> AppLinkMatch {
         var unavailable: AppLinkRule?
         for rule in rules {
             if rule.isEnabled {
@@ -521,6 +549,9 @@ enum AppLinkMatcher {
                     continue
                 }
                 if isInstalled(rule) {
+                    if rule.requiresWindowOnCurrentSpace && !hasWindowOnCurrentSpace(rule) {
+                        continue
+                    }
                     return .app(rule, url)
                 }
                 if reportUnavailable && unavailable == nil {

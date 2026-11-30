@@ -66,7 +66,7 @@ let builtInOrder = ["figma", "zoom", "slack", "discord", "spotify"]
 
 let example = #"""
 {
-  "version": 2,
+  "version": 3,
   "order": ["my-rule", "slack", "figma", "linear"],
   "enabled": ["my-rule", "slack", "linear"],
   "rules": [
@@ -103,6 +103,11 @@ for builtIn in AppLinkCatalog.rules {
     expect(AppLinkCatalog.isBuiltIn(enabledBuiltIn), "isBuiltIn(\(builtIn.id)) when on")
 }
 expect(!AppLinkCatalog.isBuiltIn(rule("my-rule")), "custom id is not built-in")
+expect(AppLinkCatalog.rules.filter(\.requiresWindowOnCurrentSpace).map(\.id) == ["figma"],
+       "only the Figma rule requires a window on the current Space")
+var figmaWithoutWindowCheck = AppLinkCatalog.rule(identifier: "figma")!
+figmaWithoutWindowCheck.requiresWindowOnCurrentSpace = false
+expect(!AppLinkCatalog.isBuiltIn(figmaWithoutWindowCheck), "a Figma rule without the window check is custom")
 expect(!AppLinkCatalog.isBuiltIn(rule("notion")), "a custom rule with a gallery id is not built-in")
 
 // The gallery is the catalog minus the list, by name.
@@ -130,6 +135,7 @@ if let config = expectValid(example, "the documented example") {
 
 _ = expectValid(#"{"version": 1}"#, "only a version")
 _ = expectValid(#"{"version": 2}"#, "only a version, 2")
+_ = expectValid(#"{"version": 3}"#, "only a version, 3")
 _ = expectValid(#"{"version": 2.0, "order": ["figma"], "enabled": [], "rules": []}"#, "version 2.0")
 _ = expectValid(#"{"version": 1.0, "order": [], "enabled": [], "rules": []}"#, "version 1.0 and empty arrays")
 _ = expectValid(#"{"version": 1, "order": null, "enabled": null, "rules": null}"#, "null arrays")
@@ -184,8 +190,8 @@ expect(ids(resolvedV1(#""order": ["slack"], "rules": [{"id": "b", \#(validRuleFi
 expect(!ids(resolvedV1(#""order": []"#)).contains("notion"), "version 1: gallery rules added later are not put in use")
 let upgraded = try! AppLinkConfigParser.parse(data(#"{"version": 1, "order": ["zoom"], "enabled": ["zoom"]}"#))
 let upgradedText = String(decoding: AppLinkConfigSerializer.data(for: upgraded), as: UTF8.self)
-expect(upgradedText.contains("\"version\": 2") && upgradedText.contains(#""order": ["zoom", "figma", "slack", "discord", "spotify"]"#),
-       "a version 1 file is written back as version 2 with its full list", upgradedText)
+expect(upgradedText.contains("\"version\": 3") && upgradedText.contains(#""order": ["zoom", "figma", "slack", "discord", "spotify"]"#),
+       "a version 1 file is written back as version 3 with its full list", upgradedText)
 expect(ids(resolved(order: ["zoom"])) == ["zoom"] && (try? AppLinkConfigParser.parse(data(#"{"version": 2, "order": ["zoom"]}"#)))?.order == ["zoom"],
        "version 2: order is the whole list")
 
@@ -235,10 +241,10 @@ let (_, syntaxIssues) = parse("{\n  \"version\": 1\n  \"order\": []\n}")
 expect(syntaxIssues.first?.message.contains("line") == true, "JSON syntax errors say where", "\(syntaxIssues)")
 expectIssue("[]", "top-level array", containing: "top level must be an object")
 expectIssue("{}", "missing version", field: "version", containing: "missing")
-expectIssue(#"{"version": 3}"#, "unknown version", field: "version", containing: "not a known version")
+expectIssue(#"{"version": 4}"#, "unknown version", field: "version", containing: "not a known version")
 expectIssue(#"{"version": 1.5}"#, "version between the known ones", field: "version", containing: "not a known version")
-expectIssue(#"{"version": "1"}"#, "version as a string", field: "version", containing: "must be the number 2")
-expectIssue(#"{"version": true}"#, "version as a boolean", field: "version", containing: "must be the number 2")
+expectIssue(#"{"version": "1"}"#, "version as a string", field: "version", containing: "must be the number 3")
+expectIssue(#"{"version": true}"#, "version as a boolean", field: "version", containing: "must be the number 3")
 expectIssue(#"{"version": 1, "rule": []}"#, "unknown top-level key", field: "rule", containing: "unknown key")
 expectIssue(#"{"version": 1, "order": "slack"}"#, "order not an array", field: "order", containing: "must be an array")
 expectIssue(#"{"version": 1, "enabled": ["slack", 3]}"#, "enabled with a number", field: "enabled[1]", containing: "rule id string")
@@ -270,10 +276,28 @@ expectIssue(withRule(#""id": "a", \#(validRule), "rewriteTemplate": "x://$1""#),
 _ = expectValid(withRule(#""id": "a", \#(validRule), "rewrite": "x://\\$2/$1""#), "escaped $ in rewrite is not a group")
 _ = expectValid(withRule(#""id": "a", \#(validRule), "rewrite": "x://$0""#), "$0, the whole match, is allowed")
 _ = expectValid(withRule(#""id": "rule-2", \#(validRule)"#), "id with digits and a hyphen")
+func withRuleV3(_ fields: String) -> String {
+    return #"{"version": 3, "rules": [{\#(fields)}]}"#
+}
+for (label, field, expected) in [("absent", "", false), ("null", #", "requiresWindowOnCurrentSpace": null"#, false),
+                                 ("false", #", "requiresWindowOnCurrentSpace": false"#, false),
+                                 ("true", #", "requiresWindowOnCurrentSpace": true"#, true)] {
+    if let config = expectValid(withRuleV3(#""id": "a", \#(validRule)\#(field)"#), "requiresWindowOnCurrentSpace \(label)") {
+        expect(config.customRules.first?.requiresWindowOnCurrentSpace == expected, "requiresWindowOnCurrentSpace \(label) reads as \(expected)")
+    }
+}
+expectIssue(withRuleV3(#""id": "a", \#(validRule), "requiresWindowOnCurrentSpace": 1"#), "requiresWindowOnCurrentSpace as a number",
+            ruleIdentifier: "a", field: "requiresWindowOnCurrentSpace", containing: "must be true, false")
+expectIssue(withRuleV3(#""id": "a", \#(validRule), "requiresWindowOnCurrentSpace": "true""#), "requiresWindowOnCurrentSpace as a string",
+            field: "requiresWindowOnCurrentSpace", containing: "must be true, false")
+expectIssue(withRule(#""id": "a", \#(validRule), "requiresWindowOnCurrentSpace": true"#), "requiresWindowOnCurrentSpace in a version 1 file",
+            field: "requiresWindowOnCurrentSpace", containing: "needs version 3")
+expectIssue(#"{"version": 2, "rules": [{"id": "a", \#(validRule), "requiresWindowOnCurrentSpace": false}]}"#,
+            "requiresWindowOnCurrentSpace in a version 2 file", field: "requiresWindowOnCurrentSpace", containing: "needs version 3")
 _ = expectValid(#"{"version": 1, "rules": [{"id": "a", \#(validRule)}, {"id": "b", \#(validRule)}]}"#, "two rules")
 
 // Several problems are all reported, with the rule they are in.
-let (_, manyIssues) = parse(#"{"version": 3, "extra": 1, "rules": [{"id": "Bad", "name": "", "bundleIdentifier": "", "pattern": "("}, {"id": "ok", \#(validRule), "rewrite": "$1$4"}]}"#)
+let (_, manyIssues) = parse(#"{"version": 4, "extra": 1, "rules": [{"id": "Bad", "name": "", "bundleIdentifier": "", "pattern": "("}, {"id": "ok", \#(validRule), "rewrite": "$1$4"}]}"#)
 expect(manyIssues.count == 7, "all issues are collected", "\(manyIssues.map(\.description))")
 expect(manyIssues.contains { $0.ruleIndex == 1 && $0.ruleIdentifier == "ok" && $0.field == "rewrite" && $0.message.contains("$4") },
        "issue names the rule and the field")
@@ -315,7 +339,7 @@ section("writing")
 let written = String(decoding: AppLinkConfigSerializer.data(for: try! AppLinkConfigParser.parse(data(example))), as: UTF8.self)
 let expectedText = #"""
 {
-  "version": 2,
+  "version": 3,
   "order": ["my-rule", "slack", "figma", "linear"],
   "enabled": ["my-rule", "slack", "linear"],
   "rules": [
@@ -332,7 +356,7 @@ let expectedText = #"""
 """#
 expect(written == expectedText, "the example writes in the documented layout", "got:\n\(written)")
 let emptyText = String(decoding: AppLinkConfigSerializer.data(for: AppLinkConfig(order: [], enabled: [], customRules: [])), as: UTF8.self)
-expect(emptyText == "{\n  \"version\": 2,\n  \"order\": [],\n  \"enabled\": [],\n  \"rules\": []\n}\n", "empty config layout", emptyText)
+expect(emptyText == "{\n  \"version\": 3,\n  \"order\": [],\n  \"enabled\": [],\n  \"rules\": []\n}\n", "empty config layout", emptyText)
 
 let tricky = AppLinkConfig(
     order: ["q", "slack"], enabled: ["q"],
@@ -353,6 +377,15 @@ expect(AppLinkConfigSerializer.data(for: tricky) == trickyData, "writing is stab
 let reparsedExample = try! AppLinkConfigParser.parse(data(written))
 expect(AppLinkConfigSerializer.data(for: reparsedExample) == data(written), "write, read, write gives the same bytes")
 expect((try? JSONSerialization.jsonObject(with: trickyData)) != nil, "output is valid JSON")
+expect(!trickyText.contains("requiresWindowOnCurrentSpace"), "a rule that doesn't require a window leaves the key out")
+let windowed = AppLinkConfig(order: ["w"], enabled: ["w"], customRules: [
+    AppLinkRule(id: "w", name: "Windowed", bundleIdentifier: "com.example.w", pattern: "^https://w\\.example/",
+                rewriteTemplate: "w:$0", isEnabled: false, requiresWindowOnCurrentSpace: true),
+])
+let windowedText = String(decoding: AppLinkConfigSerializer.data(for: windowed), as: UTF8.self)
+expect(windowedText.contains("      \"rewrite\": \"w:$0\",\n      \"requiresWindowOnCurrentSpace\": true\n    }"),
+       "requiresWindowOnCurrentSpace is written last, as a JSON boolean", windowedText)
+expect((try? AppLinkConfigParser.parse(Data(windowedText.utf8))) == windowed, "requiresWindowOnCurrentSpace round-trips", windowedText)
 
 // MARK: - Matching
 
@@ -383,6 +416,26 @@ if case .browser(unavailable: let r?) = AppLinkMatcher.match(figmaLink, rules: c
 expect(AppLinkMatcher.match(figmaLink, rules: catalogOn, isInstalled: installedAll, skippingBundleIdentifiers: ["com.figma.Desktop"]) == .browser(unavailable: nil),
        "a rule for the sending app is skipped")
 
+// A rule that requires a window on the current Space.
+var windowAsked: [String] = []
+let noWindow: (AppLinkRule) -> Bool = { windowAsked.append($0.id); return false }
+expect(AppLinkMatcher.match(figmaLink, rules: catalogOn, isInstalled: installedAll, hasWindowOnCurrentSpace: noWindow) == .browser(unavailable: nil),
+       "Figma with no window on the current Space goes to the browser")
+expect(windowAsked == ["figma"], "the window check is asked only for the matching rule", "\(windowAsked)")
+if case let .app(r, _) = AppLinkMatcher.match(figmaLink, rules: catalogOn, isInstalled: installedAll, hasWindowOnCurrentSpace: { _ in true }) {
+    expect(r.id == "figma", "Figma with a window on the current Space opens in the app")
+} else { expect(false, "Figma with a window on the current Space opens in the app") }
+windowAsked = []
+let zoomLink = "https://zoom.us/j/81234567890"
+if case let .app(r, _) = AppLinkMatcher.match(zoomLink, rules: catalogOn, isInstalled: installedAll, hasWindowOnCurrentSpace: noWindow) {
+    expect(r.id == "zoom" && windowAsked.isEmpty, "Zoom opens in the app without a window check", "\(windowAsked)")
+} else { expect(false, "Zoom opens in the app without a window check") }
+expect(AppLinkMatcher.match(figmaLink, rules: catalogOn, isInstalled: { $0.id != "figma" }, hasWindowOnCurrentSpace: noWindow) == .browser(unavailable: nil)
+       && windowAsked.isEmpty, "the window check is not asked when the app is not installed")
+expect(AppLinkMatcher.match(figmaLink, rules: catalogOn, isInstalled: installedAll, skippingBundleIdentifiers: ["com.figma.Desktop"],
+                            hasWindowOnCurrentSpace: { _ in true }) == .browser(unavailable: nil),
+       "the sending-app guard still applies with a window")
+
 // First match wins, and order decides it.
 let catchAllA = rule("catch-a", pattern: "^https://", rewrite: nil, bundle: "com.example.a", enabled: true)
 let catchAllB = rule("catch-b", pattern: "^https://.*$", rewrite: "b:$0", bundle: "com.example.b", enabled: true)
@@ -395,6 +448,11 @@ if case let .app(r, _) = AppLinkMatcher.match(figmaLink, rules: catalogOn + [cat
 if case let .app(r, url) = AppLinkMatcher.match(figmaLink, rules: [catchAllA, catchAllB], isInstalled: { $0.id == "catch-b" }) {
     expect(r.id == "catch-b" && url.absoluteString == "b:" + figmaLink, "an uninstalled rule falls through to the next", url.absoluteString)
 } else { expect(false, "an uninstalled rule falls through to the next") }
+let windowedA = AppLinkRule(id: "windowed", name: "Windowed", bundleIdentifier: "com.example.w", pattern: "^https://",
+                            rewriteTemplate: nil, isEnabled: true, requiresWindowOnCurrentSpace: true)
+if case let .app(r, _) = AppLinkMatcher.match(figmaLink, rules: [windowedA, catchAllA], isInstalled: installedAll, hasWindowOnCurrentSpace: { _ in false }) {
+    expect(r.id == "catch-a", "a rule passed over for want of a window falls through to the next, like an uninstalled one")
+} else { expect(false, "a rule passed over for want of a window falls through to the next, like an uninstalled one") }
 let badRewrite = rule("bad", pattern: "^https://(x?)", rewrite: "$1", bundle: "com.example.bad", enabled: true)
 if case let .app(r, _) = AppLinkMatcher.match(figmaLink, rules: [badRewrite, catchAllA], isInstalled: installedAll) {
     expect(r.id == "catch-a", "a rule whose rewrite is not a URL falls through")

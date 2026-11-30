@@ -23,6 +23,12 @@ struct AppLinkRule: Codable, Equatable, Identifiable {
     /// and `\`. Nil passes the original URL through unchanged.
     let rewriteTemplate: String?
     var isEnabled: Bool
+    /// Open the link in the app only when the app has a standard,
+    /// unminimized window on the active Space of the display under the
+    /// cursor. Otherwise the rule is passed over, so the link goes to the
+    /// browser path in this Space instead of the app switching Spaces to
+    /// its window. For apps that open links in a window they already have.
+    var requiresWindowOnCurrentSpace: Bool = false
 
     /// The URL to open in the app, or nil when the rule does not apply.
     func destinationURL(for urlString: String) -> URL? {
@@ -110,13 +116,17 @@ enum AppLinkCatalog {
         // Figma's open-url handler only accepts URLs whose host is exactly
         // www.figma.com (it maps figma:// onto that origin too), so the
         // rewrite only canonicalizes the host and keeps the https URL.
+        // Figma opens a link as a tab in a window it already has, and macOS
+        // follows that window to its Space, so the rule waits for a Figma
+        // window on the current Space.
         AppLinkRule(
             id: "figma",
             name: "Figma",
             bundleIdentifier: "com.figma.Desktop",
             pattern: #"^https://(?:www\.)?figma\.com/((?:design|file|board|slides|proto|make)/[^/?#]+.*)$"#,
             rewriteTemplate: "https://www.figma.com/$1",
-            isEnabled: false),
+            isEnabled: false,
+            requiresWindowOnCurrentSpace: true),
         // Meeting links only. Vanity subdomains (company.zoom.us) keep their
         // host so SSO-bound meetings resolve against the right account.
         AppLinkRule(

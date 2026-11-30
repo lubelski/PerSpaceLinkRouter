@@ -162,5 +162,14 @@ for rule in AppLinkCatalog.rules where rule.isEnabled {
     failures += 1
 }
 
+// Only Figma waits for a window on the current Space. Figma opens links in
+// a window it already has; Zoom and the rest open their own and must keep
+// opening in the app.
+let windowed = AppLinkCatalog.rules.filter(\.requiresWindowOnCurrentSpace).map(\.id)
+if windowed != ["figma"] {
+    print("FAIL rules requiring a window on the current Space are \(windowed), expected [\"figma\"]")
+    failures += 1
+}
+
 print(failures == 0 ? "\nall \(cases.count) cases passed" : "\n\(failures) failure(s)")
 exit(failures == 0 ? 0 : 1)

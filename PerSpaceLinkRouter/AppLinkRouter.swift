@@ -52,6 +52,20 @@ class AppLinkRouter {
         return applicationURL(for: rule) != nil
     }
 
+    /// Whether the rule's app is running with a standard, unminimized window
+    /// on the active Space of the display under the cursor. Uses the same
+    /// window and display test as the browser path, so it needs
+    /// Accessibility access and says no without it.
+    static func hasWindowOnCurrentSpace(_ rule: AppLinkRule) -> Bool {
+        let layout = DisplayLayout()
+        guard let display = layout.displayUnderCursor else {
+            return false
+        }
+        return NSRunningApplication.runningApplications(withBundleIdentifier: rule.bundleIdentifier).contains { app in
+            !layout.visibleWindowFrames(of: AXUIElementCreateApplication(app.processIdentifier), on: display).isEmpty
+        }
+    }
+
     /// Every rule in match order, for the settings window. Rules whose app
     /// is not installed are included and marked.
     var ruleDescriptions: [AppLinkRuleDescription] {
@@ -89,6 +103,8 @@ class AppLinkRouter {
     /// so it reaches the browser instead of looping back. The frontmost app is
     /// checked too, in case the sender resolves to a system process rather
     /// than the app the user clicked in. Holding Option bypasses every rule.
+    /// A rule that requires a window on the current Space is passed over
+    /// when its app has none there, so the browser opens the link here.
     func destination(for urlString: String, sourceBundleIdentifier: String?) -> AppLinkDestination? {
         if NSEvent.modifierFlags.contains(.option) {
             return nil
@@ -99,7 +115,8 @@ class AppLinkRouter {
         }
         let skipping = Set([sourceBundleIdentifier, NSWorkspace.shared.frontmostApplication?.bundleIdentifier].compactMap { $0 })
         guard case let .app(rule, url) = AppLinkMatcher.match(urlString, rules: rules, isInstalled: Self.isInstalled,
-                                                              skippingBundleIdentifiers: skipping),
+                                                              skippingBundleIdentifiers: skipping,
+                                                              hasWindowOnCurrentSpace: Self.hasWindowOnCurrentSpace),
               let applicationURL = Self.applicationURL(for: rule) else {
             return nil
         }
@@ -107,8 +124,8 @@ class AppLinkRouter {
     }
 
     /// Where a link would go, for "Test a link". The same matching as
-    /// `destination`, without the Option key or the sending app. Opens
-    /// nothing and logs nothing.
+    /// `destination`, without the Option key, the sending app, or the window
+    /// check. Opens nothing and logs nothing.
     func test(_ urlString: String) -> AppLinkMatch {
         return AppLinkMatcher.match(urlString, rules: rules, isInstalled: Self.isInstalled, reportUnavailable: true)
     }

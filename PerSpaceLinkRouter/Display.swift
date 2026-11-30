@@ -52,6 +52,17 @@ struct DisplayLayout {
         return best.display
     }
 
+    /// Frames of the application's standard, unminimized windows that are
+    /// on an active Space and mostly on `display`, in the application's
+    /// front-to-back order. Empty when the app has none there, or when
+    /// Accessibility access is not granted. The browser path and app link
+    /// rules that require a window on the current Space both use this.
+    func visibleWindowFrames(of application: AXUIElement, on display: Display) -> [CGRect] {
+        return application.visibleStandardWindows
+            .compactMap { $0.frame }
+            .filter { self.display(holdingMostOf: $0) == display }
+    }
+
     private static func flipped(_ rect: CGRect, primaryHeight: CGFloat) -> CGRect {
         return CGRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
     }
