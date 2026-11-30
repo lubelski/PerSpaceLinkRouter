@@ -49,19 +49,27 @@ macOS 13.
   while the file is invalid so it never overwrites hand edits.
 - The file format is documented in the README for agents. A change to the
   schema needs a new `version`, a parser case, and README updates. The
-  file is at version 3. Version 1, where the five seeded rules were in use
-  whatever `order` said, and version 2, which had no
-  `requiresWindowOnCurrentSpace`, are still read and are written back as 3.
+  file is at version 4. Version 1, where the five seeded rules were in use
+  whatever `order` said, version 2, which had no
+  `requiresWindowOnCurrentSpace`, and version 3, which had it only in
+  custom rules, are still read and are written back as 4.
 - A rule with `requiresWindowOnCurrentSpace` opens in its app only when the
   app has a standard, unminimized window on the active Space of the display
   under the cursor; otherwise `AppLinkMatcher` passes it over, as it does a
   rule whose app is not installed. The window test is
   `DisplayLayout.visibleWindowFrames(of:on:)`, shared with the browser path
   in `BrowserManager.openInBrowser`, so keep the two on that one function.
-  Only the Figma built-in sets it: Figma opens links in an existing window
-  and macOS follows that window to its Space. Zoom and other apps that open
-  a new window must not set it. "Test a link" and `app-links test` skip the
-  window test.
+  Only the Figma built-in sets it by default: Figma opens links in an
+  existing window and macOS follows that window to its Space. Zoom and
+  other apps that open a new window must not set it by default. "Test a
+  link" and `app-links test` skip the window test.
+- Every rule's row in the App Links list has a checkbox for
+  `requiresWindowOnCurrentSpace`. A custom rule keeps it in the rule. A
+  built-in rule's setting goes in the top-level
+  `requiresWindowOnCurrentSpace` object (`AppLinkConfig.builtInWindowChecks`),
+  and only when it differs from the code default, so an untouched rule
+  follows the default in code. `AppLinkCatalog.isBuiltIn` ignores the flag,
+  as it ignores `isEnabled`, so a changed built-in rule stays built-in.
 - `bin/check-app-link-rules` checks the built-in patterns against sample
   URLs. `bin/check-app-link-config` checks parsing, validation, ordering,
   writing, matching, and the store (including reload when the file is

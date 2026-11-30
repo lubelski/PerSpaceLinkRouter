@@ -306,12 +306,14 @@ enum AppLinkCatalog {
     /// Whether `rule` is the gallery's own rule. A custom rule may use a
     /// gallery id, which happens when a release adds a gallery rule under an
     /// id someone already took. That rule stays custom and takes the
-    /// gallery rule's place.
+    /// gallery rule's place. Whether the rule is on and its window check
+    /// are settings, not content, so they don't count.
     static func isBuiltIn(_ rule: AppLinkRule) -> Bool {
         guard var builtIn = rulesByIdentifier[rule.id] else {
             return false
         }
         builtIn.isEnabled = rule.isEnabled
+        builtIn.requiresWindowOnCurrentSpace = rule.requiresWindowOnCurrentSpace
         return builtIn == rule
     }
 

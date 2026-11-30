@@ -66,9 +66,10 @@ let builtInOrder = ["figma", "zoom", "slack", "discord", "spotify"]
 
 let example = #"""
 {
-  "version": 3,
+  "version": 4,
   "order": ["my-rule", "slack", "figma", "linear"],
   "enabled": ["my-rule", "slack", "linear"],
+  "requiresWindowOnCurrentSpace": { "slack": true },
   "rules": [
     { "id": "my-rule", "name": "Example", "bundleIdentifier": "com.example.app",
       "pattern": "^https://example\\.com/(.+)$", "rewrite": "example://$1" }
@@ -107,7 +108,11 @@ expect(AppLinkCatalog.rules.filter(\.requiresWindowOnCurrentSpace).map(\.id) == 
        "only the Figma rule requires a window on the current Space")
 var figmaWithoutWindowCheck = AppLinkCatalog.rule(identifier: "figma")!
 figmaWithoutWindowCheck.requiresWindowOnCurrentSpace = false
-expect(!AppLinkCatalog.isBuiltIn(figmaWithoutWindowCheck), "a Figma rule without the window check is custom")
+expect(AppLinkCatalog.isBuiltIn(figmaWithoutWindowCheck), "the Figma rule with its window check off is still built-in")
+var slackWithWindowCheck = AppLinkCatalog.rule(identifier: "slack")!
+slackWithWindowCheck.requiresWindowOnCurrentSpace = true
+expect(AppLinkCatalog.isBuiltIn(slackWithWindowCheck), "the Slack rule with its window check on is still built-in")
+expect(AppLinkCatalog.summary(for: slackWithWindowCheck) == AppLinkCatalog.summaries["slack"], "and keeps its built-in summary")
 expect(!AppLinkCatalog.isBuiltIn(rule("notion")), "a custom rule with a gallery id is not built-in")
 
 // The gallery is the catalog minus the list, by name.
@@ -125,6 +130,8 @@ if let config = expectValid(example, "the documented example") {
     let rules = config.resolvedRules()
     expect(ids(rules) == ["my-rule", "slack", "figma", "linear"], "example order", "\(ids(rules))")
     expect(enabledIDs(rules) == ["my-rule", "slack", "linear"], "example enabled", "\(enabledIDs(rules))")
+    expect(rules.filter(\.requiresWindowOnCurrentSpace).map(\.id) == ["slack", "figma"],
+           "example: Slack's window check is on from the file, Figma's from the app's default")
     expect(config.customRules.count == 1, "example has one custom rule")
     let custom = config.customRules[0]
     expect(custom.pattern == #"^https://example\.com/(.+)$"#, "JSON escapes decode in pattern", custom.pattern)
@@ -136,6 +143,7 @@ if let config = expectValid(example, "the documented example") {
 _ = expectValid(#"{"version": 1}"#, "only a version")
 _ = expectValid(#"{"version": 2}"#, "only a version, 2")
 _ = expectValid(#"{"version": 3}"#, "only a version, 3")
+_ = expectValid(#"{"version": 4}"#, "only a version, 4")
 _ = expectValid(#"{"version": 2.0, "order": ["figma"], "enabled": [], "rules": []}"#, "version 2.0")
 _ = expectValid(#"{"version": 1.0, "order": [], "enabled": [], "rules": []}"#, "version 1.0 and empty arrays")
 _ = expectValid(#"{"version": 1, "order": null, "enabled": null, "rules": null}"#, "null arrays")
@@ -190,8 +198,8 @@ expect(ids(resolvedV1(#""order": ["slack"], "rules": [{"id": "b", \#(validRuleFi
 expect(!ids(resolvedV1(#""order": []"#)).contains("notion"), "version 1: gallery rules added later are not put in use")
 let upgraded = try! AppLinkConfigParser.parse(data(#"{"version": 1, "order": ["zoom"], "enabled": ["zoom"]}"#))
 let upgradedText = String(decoding: AppLinkConfigSerializer.data(for: upgraded), as: UTF8.self)
-expect(upgradedText.contains("\"version\": 3") && upgradedText.contains(#""order": ["zoom", "figma", "slack", "discord", "spotify"]"#),
-       "a version 1 file is written back as version 3 with its full list", upgradedText)
+expect(upgradedText.contains("\"version\": 4") && upgradedText.contains(#""order": ["zoom", "figma", "slack", "discord", "spotify"]"#),
+       "a version 1 file is written back as version 4 with its full list", upgradedText)
 expect(ids(resolved(order: ["zoom"])) == ["zoom"] && (try? AppLinkConfigParser.parse(data(#"{"version": 2, "order": ["zoom"]}"#)))?.order == ["zoom"],
        "version 2: order is the whole list")
 
@@ -241,10 +249,10 @@ let (_, syntaxIssues) = parse("{\n  \"version\": 1\n  \"order\": []\n}")
 expect(syntaxIssues.first?.message.contains("line") == true, "JSON syntax errors say where", "\(syntaxIssues)")
 expectIssue("[]", "top-level array", containing: "top level must be an object")
 expectIssue("{}", "missing version", field: "version", containing: "missing")
-expectIssue(#"{"version": 4}"#, "unknown version", field: "version", containing: "not a known version")
+expectIssue(#"{"version": 5}"#, "unknown version", field: "version", containing: "not a known version")
 expectIssue(#"{"version": 1.5}"#, "version between the known ones", field: "version", containing: "not a known version")
-expectIssue(#"{"version": "1"}"#, "version as a string", field: "version", containing: "must be the number 3")
-expectIssue(#"{"version": true}"#, "version as a boolean", field: "version", containing: "must be the number 3")
+expectIssue(#"{"version": "1"}"#, "version as a string", field: "version", containing: "must be the number 4")
+expectIssue(#"{"version": true}"#, "version as a boolean", field: "version", containing: "must be the number 4")
 expectIssue(#"{"version": 1, "rule": []}"#, "unknown top-level key", field: "rule", containing: "unknown key")
 expectIssue(#"{"version": 1, "order": "slack"}"#, "order not an array", field: "order", containing: "must be an array")
 expectIssue(#"{"version": 1, "enabled": ["slack", 3]}"#, "enabled with a number", field: "enabled[1]", containing: "rule id string")
@@ -297,7 +305,7 @@ expectIssue(#"{"version": 2, "rules": [{"id": "a", \#(validRule), "requiresWindo
 _ = expectValid(#"{"version": 1, "rules": [{"id": "a", \#(validRule)}, {"id": "b", \#(validRule)}]}"#, "two rules")
 
 // Several problems are all reported, with the rule they are in.
-let (_, manyIssues) = parse(#"{"version": 4, "extra": 1, "rules": [{"id": "Bad", "name": "", "bundleIdentifier": "", "pattern": "("}, {"id": "ok", \#(validRule), "rewrite": "$1$4"}]}"#)
+let (_, manyIssues) = parse(#"{"version": 5, "extra": 1, "rules": [{"id": "Bad", "name": "", "bundleIdentifier": "", "pattern": "("}, {"id": "ok", \#(validRule), "rewrite": "$1$4"}]}"#)
 expect(manyIssues.count == 7, "all issues are collected", "\(manyIssues.map(\.description))")
 expect(manyIssues.contains { $0.ruleIndex == 1 && $0.ruleIdentifier == "ok" && $0.field == "rewrite" && $0.message.contains("$4") },
        "issue names the rule and the field")
@@ -339,9 +347,10 @@ section("writing")
 let written = String(decoding: AppLinkConfigSerializer.data(for: try! AppLinkConfigParser.parse(data(example))), as: UTF8.self)
 let expectedText = #"""
 {
-  "version": 3,
+  "version": 4,
   "order": ["my-rule", "slack", "figma", "linear"],
   "enabled": ["my-rule", "slack", "linear"],
+  "requiresWindowOnCurrentSpace": {"slack": true},
   "rules": [
     {
       "id": "my-rule",
@@ -356,7 +365,7 @@ let expectedText = #"""
 """#
 expect(written == expectedText, "the example writes in the documented layout", "got:\n\(written)")
 let emptyText = String(decoding: AppLinkConfigSerializer.data(for: AppLinkConfig(order: [], enabled: [], customRules: [])), as: UTF8.self)
-expect(emptyText == "{\n  \"version\": 3,\n  \"order\": [],\n  \"enabled\": [],\n  \"rules\": []\n}\n", "empty config layout", emptyText)
+expect(emptyText == "{\n  \"version\": 4,\n  \"order\": [],\n  \"enabled\": [],\n  \"rules\": []\n}\n", "empty config layout", emptyText)
 
 let tricky = AppLinkConfig(
     order: ["q", "slack"], enabled: ["q"],
@@ -386,6 +395,78 @@ let windowedText = String(decoding: AppLinkConfigSerializer.data(for: windowed),
 expect(windowedText.contains("      \"rewrite\": \"w:$0\",\n      \"requiresWindowOnCurrentSpace\": true\n    }"),
        "requiresWindowOnCurrentSpace is written last, as a JSON boolean", windowedText)
 expect((try? AppLinkConfigParser.parse(Data(windowedText.utf8))) == windowed, "requiresWindowOnCurrentSpace round-trips", windowedText)
+
+// MARK: - Built-in window checks
+
+section("built-in window checks")
+// The top-level requiresWindowOnCurrentSpace changes a built-in rule's window
+// check. Built-in rules it doesn't name keep the app's default.
+for (label, json, expectedChecks) in [
+    ("absent", #"{"version": 4, "order": ["figma", "slack"]}"#, ["figma"]),
+    ("null", #"{"version": 4, "order": ["figma", "slack"], "requiresWindowOnCurrentSpace": null}"#, ["figma"]),
+    ("empty", #"{"version": 4, "order": ["figma", "slack"], "requiresWindowOnCurrentSpace": {}}"#, ["figma"]),
+    ("Slack on", #"{"version": 4, "order": ["figma", "slack"], "requiresWindowOnCurrentSpace": {"slack": true}}"#, ["figma", "slack"]),
+    ("Figma off", #"{"version": 4, "order": ["figma", "slack"], "requiresWindowOnCurrentSpace": {"figma": false}}"#, []),
+    ("Figma off, Slack on", #"{"version": 4, "order": ["figma", "slack"], "requiresWindowOnCurrentSpace": {"figma": false, "slack": true}}"#, ["slack"]),
+    ("set to the default", #"{"version": 4, "order": ["figma", "slack"], "requiresWindowOnCurrentSpace": {"figma": true, "slack": false}}"#, ["figma"]),
+    ("an unknown id", #"{"version": 4, "order": ["figma", "slack"], "requiresWindowOnCurrentSpace": {"ghost": true}}"#, ["figma"]),
+    ("a rule not in use", #"{"version": 4, "order": ["figma"], "requiresWindowOnCurrentSpace": {"slack": true}}"#, ["figma"]),
+] {
+    if let config = expectValid(json, "window checks \(label)") {
+        let checked = config.resolvedRules().filter(\.requiresWindowOnCurrentSpace).map(\.id)
+        expect(checked == expectedChecks, "window checks \(label): \(expectedChecks)", "\(checked)")
+    }
+}
+expectIssue(#"{"version": 3, "requiresWindowOnCurrentSpace": {"slack": true}}"#, "top-level requiresWindowOnCurrentSpace in a version 3 file",
+            field: "requiresWindowOnCurrentSpace", containing: "needs version 4")
+expectIssue(#"{"version": 4, "requiresWindowOnCurrentSpace": ["slack"]}"#, "top-level requiresWindowOnCurrentSpace as an array",
+            field: "requiresWindowOnCurrentSpace", containing: "must be an object")
+expectIssue(#"{"version": 4, "requiresWindowOnCurrentSpace": {"slack": 1}}"#, "a window check as a number",
+            field: "requiresWindowOnCurrentSpace.slack", containing: "must be true or false")
+expectIssue(#"{"version": 4, "requiresWindowOnCurrentSpace": {"slack": "true"}}"#, "a window check as a string",
+            field: "requiresWindowOnCurrentSpace.slack", containing: "must be true or false")
+
+// A custom rule with a built-in rule's id keeps its own setting; the
+// top-level entry is for the built-in rule it replaced.
+let shadowJSON = #"{"version": 4, "order": ["slack"], "requiresWindowOnCurrentSpace": {"slack": true}, "rules": [{"id": "slack", \#(validRuleFields)}]}"#
+if let config = expectValid(shadowJSON, "a window check for an id a custom rule takes") {
+    let slack = config.resolvedRules().first
+    expect(slack?.bundleIdentifier == "com.example.app" && slack?.requiresWindowOnCurrentSpace == false,
+           "a custom rule with a built-in id ignores the built-in window check")
+}
+
+// Turning a check on or off in the window, as the row's checkbox does.
+func toggled(_ rules: [AppLinkRule], _ id: String, _ value: Bool) -> [AppLinkRule] {
+    return rules.map { rule in
+        var rule = rule
+        if rule.id == id { rule.requiresWindowOnCurrentSpace = value }
+        return rule
+    }
+}
+let seeded = AppLinkConfig.fallback(enabledIdentifiers: ["figma", "slack"]).resolvedRules()
+expect(AppLinkConfig(rules: seeded).builtInWindowChecks.isEmpty, "untouched built-in rules write no window checks")
+let slackOn = AppLinkConfig(rules: toggled(seeded, "slack", true))
+expect(slackOn.builtInWindowChecks == ["slack": true] && slackOn.customRules.isEmpty,
+       "turning Slack's check on records it for the built-in rule, not as a custom rule", "\(slackOn)")
+let figmaOff = AppLinkConfig(rules: toggled(seeded, "figma", false))
+expect(figmaOff.builtInWindowChecks == ["figma": false] && figmaOff.customRules.isEmpty, "turning Figma's check off records false")
+let figmaBack = AppLinkConfig(rules: toggled(figmaOff.resolvedRules(), "figma", true))
+expect(figmaBack.builtInWindowChecks.isEmpty, "turning a check back to the default drops the entry")
+let bothText = String(decoding: AppLinkConfigSerializer.data(for: AppLinkConfig(rules: toggled(toggled(seeded, "figma", false), "slack", true))), as: UTF8.self)
+expect(bothText.contains("  \"enabled\": [\"figma\", \"slack\"],\n  \"requiresWindowOnCurrentSpace\": {\"figma\": false, \"slack\": true},\n  \"rules\": []"),
+       "window checks are written after enabled, sorted by id", bothText)
+if let reread = try? AppLinkConfigParser.parse(Data(bothText.utf8)) {
+    let checks = Dictionary(uniqueKeysWithValues: reread.resolvedRules().map { ($0.id, $0.requiresWindowOnCurrentSpace) })
+    expect(checks["figma"] == false && checks["slack"] == true && checks["zoom"] == false, "window checks survive a write and a read", "\(checks)")
+} else { expect(false, "window checks survive a write and a read", bothText) }
+expect(!String(decoding: AppLinkConfigSerializer.data(for: AppLinkConfig(rules: seeded)), as: UTF8.self).contains("requiresWindowOnCurrentSpace"),
+       "with no changed checks the top-level key is left out")
+var withoutSlack = toggled(seeded, "slack", true)
+withoutSlack.removeAll { $0.id == "slack" }
+expect(AppLinkConfig(rules: withoutSlack).builtInWindowChecks.isEmpty, "removing a rule drops its window check, so the gallery's copy is fresh")
+let customChecked = AppLinkConfig(rules: toggled([rule("mine")] + seeded, "mine", true))
+expect(customChecked.customRules.first?.requiresWindowOnCurrentSpace == true && customChecked.builtInWindowChecks.isEmpty,
+       "a custom rule's check stays in the rule")
 
 // MARK: - Matching
 
@@ -519,6 +600,21 @@ onQueue { try! store.save(AppLinkConfig(rules: edited)) }
 expect(onQueue { ids(store.rules).first == "my-rule" && store.isUsingFile }, "save puts the new rules in effect")
 let savedText = try! String(contentsOf: configURL, encoding: .utf8)
 expect(savedText.contains("\"my-rule\"") && savedText.hasSuffix("}\n"), "save writes the file")
+
+// A window check changed in the window survives a relaunch: a new store
+// reading the same file sees it.
+let checkedRules = onQueue { store.rules }.map { rule -> AppLinkRule in
+    var rule = rule
+    if rule.id == "slack" { rule.requiresWindowOnCurrentSpace = true }
+    if rule.id == "figma" { rule.requiresWindowOnCurrentSpace = false }
+    return rule
+}
+onQueue { try! store.save(AppLinkConfig(rules: checkedRules)) }
+let relaunched = queue.sync { AppLinkConfigStore(fileURL: configURL, queue: queue, fallbackEnabledIdentifiers: { [] }) }
+let relaunchedChecks = onQueue { relaunched.rules }.filter(\.requiresWindowOnCurrentSpace).map(\.id)
+expect(relaunchedChecks == ["slack"], "window checks set in the window are read back after a relaunch", "\(relaunchedChecks)")
+onQueue { try! store.save(AppLinkConfig(rules: edited)) }
+expect(try! String(contentsOf: configURL, encoding: .utf8) == savedText, "turning the checks back writes the file as before")
 var invalid = edited
 invalid[0] = rule("my-rule", rewrite: "x://$5", enabled: true)
 var saveRefused = false

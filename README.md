@@ -113,6 +113,9 @@ On the page you can:
 
 * Turn each rule on or off, and drag rules to change the match order. A rule
   whose app isn't installed is grayed out and can't be turned on.
+* Check `Only when <app> has a window on the current Space` under any rule,
+  ready-made or custom, to have it wait for a window (see below). It starts
+  checked for Figma and unchecked for the rest.
 * Add a rule with `+`. `Add from Gallery…` lists the ready-made rules that
   aren't in your list; one you add goes to the end of the list, turned on.
   `New Custom Rule…` makes your own: pick the app, give a name, a link
@@ -140,17 +143,16 @@ window instead: it opens the link in the app only when the app has a
 standard, unminimized window on the current Space of the display under the
 mouse cursor. When the app has no such window, or isn't running, the rule is
 passed over and the link opens in a browser window in the current Space, the
-same as the browser path for any other link. The Figma rule works this way.
-Custom rules can too, through `requiresWindowOnCurrentSpace` in the config
-file; the Settings window has no switch for it yet. Like the browser path,
-the window check needs Accessibility access, and without it such a rule
-always sends the link to the browser.
+same as the browser path for any other link. The Figma rule works this way
+unless you uncheck it, and any other rule can be set to with its checkbox.
+Like the browser path, the window check needs Accessibility access, and
+without it such a rule always sends the link to the browser.
 
 Known limitation: every other rule opens the link wherever the app puts it,
 which may be a window in another Space. Apps like Zoom that open a new
 window for a link are not affected, but an app that reuses an existing
-window can pull you to its Space. Give such an app's rule
-`requiresWindowOnCurrentSpace`. macOS has no public API for moving another
+window can pull you to its Space. Check `Only when <app> has a window on
+the current Space` for such an app's rule. macOS has no public API for moving another
 app's windows between Spaces. When the app has windows on more than one
 Space, including the current one, which window gets the link is up to the
 app.
@@ -186,9 +188,10 @@ The schema:
 
 ```json
 {
-  "version": 3,
+  "version": 4,
   "order": ["my-rule", "slack", "figma", "linear"],
   "enabled": ["my-rule", "slack", "linear"],
+  "requiresWindowOnCurrentSpace": {"slack": true},
   "rules": [
     {
       "id": "my-rule",
@@ -201,12 +204,14 @@ The schema:
 }
 ```
 
-* `version`: write `3`. The app still reads version `1` files, in which the
+* `version`: write `4`. The app still reads version `1` files, in which the
   five starting rules (`figma`, `zoom`, `slack`, `discord`, `spotify`) were
-  in use whether or not `order` named them, and version `2` files, which
-  can't use `requiresWindowOnCurrentSpace`. It saves both as version `3`.
+  in use whether or not `order` named them, version `2` files, which can't
+  use `requiresWindowOnCurrentSpace` at all, and version `3` files, which
+  can use it only in custom rules. It saves them all as version `4`.
 * `rules`: custom rules only. The built-in rules live in the app and can't
-  be changed here; copy one under a new id instead. `app-links gallery`
+  be changed here, apart from their window check (see the top-level
+  `requiresWindowOnCurrentSpace` below); copy one under a new id instead. `app-links gallery`
   prints the built-in rules that are not in use.
   * `id`: lowercase letters, digits, and hyphens; unique among the custom
     rules. Other keys refer to the rule by it. Pick an id no built-in rule
@@ -227,13 +232,20 @@ The schema:
     window on the current Space of the display under the cursor; otherwise
     the rule is passed over and, unless a later rule catches the link, it
     goes to the browser. Use it for apps that open links in a window they
-    already have. The built-in Figma rule has it on.
+    already have. The rule's checkbox in the Settings window sets it.
 * `order`: the rules in use, as ids in match order, built-in and custom. The
   first enabled rule that matches wins. A built-in rule left out is not in
   use: to add one, put its id here and in `enabled`; to remove one, take it
   out of both. Custom rules left out go at the end. Unknown ids are ignored.
 * `enabled`: the ids of the rules that are on. Unknown ids, and ids that
   are not in use, are ignored.
+* `requiresWindowOnCurrentSpace`: optional. Built-in rule ids mapped to
+  `true` or `false`, the same setting as a custom rule's
+  `requiresWindowOnCurrentSpace`, for the built-in rules. A built-in rule
+  left out keeps the app's default: on for `figma`, off for the rest. The
+  Settings window writes only the rules whose checkbox differs from the
+  default, and drops a rule's entry when the rule is removed. Unknown ids,
+  ids not in use, and ids a custom rule takes are ignored.
 
 The app reloads the file as soon as it is saved. After editing, run `check`;
 it exits non-zero and lists each error (which rule, which field) when the
